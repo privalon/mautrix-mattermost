@@ -26,7 +26,7 @@ type ParsedMessage struct {
 
 var (
 	boldRe       = regexp.MustCompile(`\*\*(.+?)\*\*`)
-	urlRe        = regexp.MustCompile(`https?://[^\s<>"]+`)
+	urlRe        = regexp.MustCompile(`https?://[^\s<>"\x00\x01]+`)
 	strikeRe     = regexp.MustCompile(`~~(.+?)~~`)
 	codeRe       = regexp.MustCompile("`([^`]+)`")
 	codeBlockRe  = regexp.MustCompile("(?s)```(\\w+)?\\n?(.*?)```")
@@ -122,6 +122,7 @@ func Parse(text string) *ParsedMessage {
 
 	hasFormatting := boldRe.MatchString(text) ||
 		hasItalic(text) ||
+		urlRe.MatchString(text) ||
 		strikeRe.MatchString(text) ||
 		codeRe.MatchString(text) ||
 		codeBlockRe.MatchString(text) ||
@@ -134,6 +135,9 @@ func Parse(text string) *ParsedMessage {
 	if !hasFormatting {
 		return &ParsedMessage{Body: text}
 	}
+
+	// \x01 delimits internal placeholders; never let user text forge one.
+	text = strings.ReplaceAll(text, "\x01", "")
 
 	// Step 1: Extract code blocks into placeholders.
 	var codeBlocks []codeBlock
@@ -240,11 +244,17 @@ func Parse(text string) *ParsedMessage {
 	formatted = blockGapRe.ReplaceAllString(formatted, "$1")
 	formatted = blockEndRe.ReplaceAllString(formatted, "$1")
 
-	// Step 3: Inline formatting.
-	formatted = codeRe.ReplaceAllString(formatted, "<code>$1</code>")
-	formatted = boldRe.ReplaceAllString(formatted, "<strong>$1</strong>")
-	formatted = italicize(formatted)
-	formatted = strikeRe.ReplaceAllString(formatted, "<del>$1</del>")
+	// Step 3: Inline formatting. Spans that must stay verbatim (inline code,
+	// link targets, bare URLs) are swapped for placeholders first so
+	// bold/italic/strike can never touch them.
+	var spans []string
+	stash := func(htmlStr string) string {
+		spans = append(spans, htmlStr)
+		return "\x01" + strconv.Itoa(len(spans)-1) + "\x01"
+	}
+	formatted = codeRe.ReplaceAllStringFunc(formatted, func(m string) string {
+		return stash("<code>" + codeRe.FindStringSubmatch(m)[1] + "</code>")
+	})
 
 	// Links — only allow safe URL schemes.
 	formatted = linkRe.ReplaceAllStringFunc(formatted, func(match string) string {
@@ -254,12 +264,27 @@ func Parse(text string) *ParsedMessage {
 		}
 		text, href := parts[1], parts[2]
 		lower := strings.ToLower(strings.TrimSpace(href))
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:") {
-			return `<a href="` + href + `">` + text + `</a>`
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "mailto:") {
+			// Unsafe scheme (javascript:, data:, etc.) — render as plain text.
+			return text
 		}
-		// Unsafe scheme (javascript:, data:, etc.) — render as plain text.
-		return text
+		// A URL used as link text must not be linkified again (nested <a>).
+		text = urlRe.ReplaceAllStringFunc(text, stash)
+		return stash(`<a href="`+href+`">`) + inlineFormat(text) + stash("</a>")
 	})
+
+	// Bare URLs become links; trailing sentence punctuation stays outside.
+	formatted = urlRe.ReplaceAllStringFunc(formatted, func(u string) string {
+		u, tail := splitURLTail(u)
+		return stash(`<a href="`+u+`">`+u+`</a>`) + tail
+	})
+
+	formatted = inlineFormat(formatted)
+	for i := 0; i < 3 && strings.Contains(formatted, "\x01"); i++ {
+		for idx, sp := range spans {
+			formatted = strings.ReplaceAll(formatted, "\x01"+strconv.Itoa(idx)+"\x01", sp)
+		}
+	}
 
 	// Step 4: Restore code blocks with language hints.
 	for i, cb := range codeBlocks {
@@ -290,4 +315,25 @@ func Parse(text string) *ParsedMessage {
 		Format:        event.FormatHTML,
 		FormattedBody: formatted,
 	}
+}
+
+// inlineFormat applies bold, italic and strikethrough.
+func inlineFormat(s string) string {
+	s = boldRe.ReplaceAllString(s, "<strong>$1</strong>")
+	s = italicize(s)
+	return strikeRe.ReplaceAllString(s, "<del>$1</del>")
+}
+
+// splitURLTail separates trailing punctuation from a bare URL.
+func splitURLTail(u string) (string, string) {
+	end := len(u)
+	for end > 0 {
+		c := u[end-1]
+		if strings.IndexByte(".,;:!?", c) >= 0 || (c == ')' && strings.Count(u[:end], "(") < strings.Count(u[:end], ")")) {
+			end--
+			continue
+		}
+		break
+	}
+	return u[:end], u[end:]
 }

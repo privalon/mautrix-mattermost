@@ -398,3 +398,28 @@ func TestParseItalicWithBoldNeighbour(t *testing.T) {
 		t.Errorf("got %q, want %q", result.FormattedBody, want)
 	}
 }
+
+func TestParseURLsLinksAndCodeKeepUnderscores(t *testing.T) {
+	t.Parallel()
+	const u = "https://github.com/skipr-network/skipr_vpn_desktop/pull/652"
+	tests := []struct{ name, in, want string }{
+		{"bare url", u, `<a href="` + u + `">` + u + `</a>`},
+		{"url with text", "see " + u + " now", `see <a href="` + u + `">` + u + `</a> now`},
+		{"url trailing dot", u + ".", `<a href="` + u + `">` + u + `</a>.`},
+		{"md link", "[PR](" + u + ")", `<a href="` + u + `">PR</a>`},
+		{"url as link text", "[" + u + "](" + u + ")", `<a href="` + u + `">` + u + `</a>`},
+		{"forged placeholder", "`x` \x010\x01", "<code>x</code> 0"},
+		{"snake case", "snake_case_name and **b**", "snake_case_name and <strong>b</strong>"},
+		{"real italic", "this is _real_ ok", "this is <em>real</em> ok"},
+		{"code keeps underscores", "`a_b_c` and _x_", "<code>a_b_c</code> and <em>x</em>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := Parse(tt.in).FormattedBody
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
