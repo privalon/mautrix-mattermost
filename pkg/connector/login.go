@@ -199,7 +199,7 @@ func (p *PasswordLoginProcess) SubmitUserInput(ctx context.Context, input map[st
 	username := input["username"]
 	password := input["password"]
 
-	client := model.NewAPIv4Client(p.serverURL)
+	client := newMMClient(p.serverURL)
 	user, _, err := client.Login(ctx, username, password)
 	if err != nil {
 		return nil, fmt.Errorf("login failed: %w", err)
@@ -212,7 +212,7 @@ func (p *PasswordLoginProcess) SubmitUserInput(ctx context.Context, input map[st
 func (p *PasswordLoginProcess) Cancel() {}
 
 func (p *PasswordLoginProcess) finishLogin(ctx context.Context, serverURL, token string, me *model.User) (*bridgev2.LoginStep, error) {
-	client := model.NewAPIv4Client(serverURL)
+	client := newMMClient(serverURL)
 	client.SetToken(token)
 
 	teamID, err := fetchFirstTeamID(ctx, client, me.Id)
@@ -279,7 +279,7 @@ type loginResult struct {
 // validateTokenLogin authenticates with the given serverURL and token,
 // retrieves the user profile and teams. Returns the validated result or an error.
 func validateTokenLogin(ctx context.Context, serverURL, token string) (*loginResult, error) {
-	client := model.NewAPIv4Client(serverURL)
+	client := newMMClient(serverURL)
 	client.SetToken(token)
 
 	me, _, err := client.GetMe(ctx, "")

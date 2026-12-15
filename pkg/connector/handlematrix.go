@@ -134,7 +134,11 @@ func (m *MattermostClient) HandleMatrixEdit(ctx context.Context, msg *bridgev2.M
 		Message: &text,
 	}
 
-	_, _, err := m.client.PatchPost(ctx, postID, patch)
+	// Edit with the client that authored the post: Mattermost only lets an
+	// author (or an admin) patch a post, so a post created by a puppet bot
+	// cannot be edited through the relay account.
+	editClient, _ := m.resolvePostClient(msg.OrigSender, msg.Event)
+	_, _, err := editClient.PatchPost(ctx, postID, patch)
 	if err != nil {
 		return fmt.Errorf("failed to edit post: %w", err)
 	}

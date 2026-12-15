@@ -8,6 +8,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -996,5 +997,45 @@ func TestHandleMatrixMessage_ReplyToThreadReplyUsesThreadRoot(t *testing.T) {
 		if got != tc.wantRoot {
 			t.Errorf("%s: RootId = %q, want %q", tc.name, got, tc.wantRoot)
 		}
+	}
+}
+
+// An edit of a post authored by a puppet bot must be sent with the puppet's
+// credentials: Mattermost rejects edits of someone else's post.
+func TestHandleMatrixEdit_UsesPuppetClient(t *testing.T) {
+	fm := newFakeMM()
+	defer fm.Close()
+	mc := newFullTestClient(fm.Server.URL)
+
+	puppetClient := model.NewAPIv4Client(fm.Server.URL)
+	puppetClient.SetToken("puppet-token")
+	mc.connector.Puppets[id.UserID("@alice:localhost")] = &PuppetClient{
+		MXID:     id.UserID("@alice:localhost"),
+		Client:   puppetClient,
+		UserID:   "alice-mm-id",
+		Username: "alice",
+	}
+
+	var gotAuth string
+	fm.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/patch") {
+			gotAuth = r.Header.Get("Authorization")
+		}
+		fm.handler(w, r)
+	})
+
+	msg := &bridgev2.MatrixEdit{
+		MatrixEventBase: bridgev2.MatrixEventBase[*event.MessageEventContent]{
+			Portal:  makeTestPortal("test-channel"),
+			Content: &event.MessageEventContent{MsgType: event.MsgText, Body: "edited"},
+			Event:   &event.Event{Sender: "@alice:localhost"},
+		},
+		EditTarget: &database.Message{ID: MakeMessageID("post-to-edit")},
+	}
+	if err := mc.HandleMatrixEdit(context.Background(), msg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(gotAuth, "puppet-token") {
+		t.Errorf("edit not sent as puppet, Authorization=%q", gotAuth)
 	}
 }

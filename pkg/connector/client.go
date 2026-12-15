@@ -8,6 +8,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,7 +113,7 @@ func NewMattermostClient(login *bridgev2.UserLogin, connector *MattermostConnect
 	mc.teamID = meta.TeamID
 	mc.serverURL = normalizeServerURL(meta.ServerURL)
 	if meta.Token != "" && !meta.DoublePuppetOnly {
-		mc.client = model.NewAPIv4Client(mc.serverURL)
+		mc.client = newMMClient(mc.serverURL)
 		mc.client.SetToken(meta.Token)
 	}
 	return mc
@@ -341,7 +342,20 @@ func (m *MattermostClient) syncChannels(ctx context.Context) {
 
 	m.log.Info().Int("count", len(channelMap)).Msg("Syncing channels")
 
+	// Most recently active channels first: map order is random, and when a
+	// user has to accept many room invites the busy ones should come first.
+	channels := make([]*model.Channel, 0, len(channelMap))
 	for _, ch := range channelMap {
+		channels = append(channels, ch)
+	}
+	sort.SliceStable(channels, func(i, j int) bool {
+		if channels[i].LastPostAt != channels[j].LastPostAt {
+			return channels[i].LastPostAt > channels[j].LastPostAt
+		}
+		return channels[i].Id < channels[j].Id
+	})
+
+	for _, ch := range channels {
 		m.log.Debug().
 			Str("channel_id", ch.Id).
 			Str("channel_name", ch.Name).

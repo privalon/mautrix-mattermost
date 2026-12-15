@@ -150,7 +150,7 @@ func (mc *MattermostConnector) loadPuppets(ctx context.Context) {
 			serverURL = mc.Config.ServerURL
 		}
 
-		client := model.NewAPIv4Client(serverURL)
+		client := newMMClient(serverURL)
 		client.SetToken(token)
 
 		me, _, err := client.GetMe(ctx, "")
@@ -225,7 +225,7 @@ func (mc *MattermostConnector) autoLogin(ctx context.Context) {
 
 	mc.Bridge.Log.Info().Str("server_url", serverURL).Msg("Performing auto-login")
 
-	client := model.NewAPIv4Client(serverURL)
+	client := newMMClient(serverURL)
 	client.SetToken(token)
 
 	me, _, err := client.GetMe(ctx, "")
@@ -754,7 +754,7 @@ func (mc *MattermostConnector) ReloadPuppetsFromEntries(ctx context.Context, ent
 			serverURL = mc.Config.ServerURL
 		}
 
-		client := model.NewAPIv4Client(serverURL)
+		client := newMMClient(serverURL)
 		client.SetToken(entry.Token)
 
 		me, _, err := client.GetMe(ctx, "")
